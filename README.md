@@ -9,8 +9,8 @@
 | 实验 | 主题 | 阅读入口 |
 | --- | --- | --- |
 | 一 | 用户态工具与管道 | [`util`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/util) · `sleep`、`pingpong`、`find` |
-| 二 | 进程系统调用与调度 | [`syscall`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/syscall) · `exit`、`wait`、`yield` |
-| 三 | 多核锁与磁盘缓冲 | [`lock`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/lock) · 按 CPU 分配物理页、按桶管理磁盘缓冲 |
+| 二 | 进程系统调用与调度 | [`syscall`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/syscall) · `exit`、`wait`、`yield`、`seccomp` 沙箱附加题 |
+| 三 | 多核锁与磁盘缓冲 | [`lock`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/lock) · 按 CPU 分配物理页、按桶管理磁盘缓冲、AI 推理附加题 |
 | 四 | RISC-V 进程内核页表 | [`pgtbl`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/pgtbl) · 页表打印、独立内核页表与用户数据读取 |
 | 五 | FUSE 用户态文件系统 | [`kernel-and-filesystem/fuse-filesystem`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/kernel-and-filesystem/fuse-filesystem) · 挂载、目录和空文件、元数据持久化 |
 
