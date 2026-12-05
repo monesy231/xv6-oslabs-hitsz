@@ -27,7 +27,7 @@ index ecea5e6..fa7335c 100644
  void            yield(void);
  int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 diff --git a/kernel/proc.c b/kernel/proc.c
-index 1607145..2d6a0f7 100644
+index 1607145..aa58fcf 100644
 --- a/kernel/proc.c
 +++ b/kernel/proc.c
 @@ -10,6 +10,12 @@ struct cpu cpus[NCPU];
@@ -43,7 +43,48 @@ index 1607145..2d6a0f7 100644
  struct proc *initproc;
  
  int nextpid = 1;
-@@ -271,6 +277,7 @@ int fork(void) {
+@@ -96,6 +102,12 @@ static struct proc *allocproc(void) {
+ 
+ found:
+   p->pid = allocpid();
++  p->adopted = 0;
++  p->seccomp_mask = ~0UL;
++  p->seccomp_log_next = 0;
++  p->seccomp_log_count = 0;
++  p->child_count = 0;
++  p->max_children = NPROC;
+ 
+   // Allocate a trapframe page.
+   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
+@@ -230,6 +242,10 @@ int fork(void) {
+   struct proc *np;
+   struct proc *p = myproc();
+ 
++  if ((uint64)p->child_count >= p->max_children) {
++    return -1;
++  }
++
+   // Allocate process.
+   if ((np = allocproc()) == 0) {
+     return -1;
+@@ -244,6 +260,8 @@ int fork(void) {
+   np->sz = p->sz;
+ 
+   np->parent = p;
++  np->seccomp_mask = p->seccomp_mask;
++  np->max_children = p->max_children;
+ 
+   // copy saved user registers.
+   *(np->trapframe) = *(p->trapframe);
+@@ -260,6 +278,7 @@ int fork(void) {
+ 
+   pid = np->pid;
+ 
++  p->child_count++;
+   np->state = RUNNABLE;
+ 
+   release(&np->lock);
+@@ -271,6 +290,7 @@ int fork(void) {
  // Caller must hold p->lock.
  void reparent(struct proc *p) {
    struct proc *pp;
@@ -51,17 +92,26 @@ index 1607145..2d6a0f7 100644
  
    for (pp = proc; pp < &proc[NPROC]; pp++) {
      // this code uses pp->parent without holding pp->lock.
-@@ -281,6 +288,9 @@ void reparent(struct proc *p) {
+@@ -281,6 +301,10 @@ void reparent(struct proc *p) {
        // pp->parent can't change between the check and the acquire()
        // because only the parent changes it, and we're the parent.
        acquire(&pp->lock);
 +      // 先输出子进程信息，再把它交给 init。
 +      exit_info("proc %d exit, child %d, pid %d, name %s, state %s\n",
 +                p->pid, child_num++, pp->pid, pp->name, procstate_names[pp->state]);
++      pp->adopted = 1;
        pp->parent = initproc;
        // we should wake up init here, but that would require
        // initproc->lock, which would be a deadlock, since we hold
-@@ -322,21 +332,24 @@ void exit(int status) {
+@@ -289,6 +313,7 @@ void reparent(struct proc *p) {
+       release(&pp->lock);
+     }
+   }
++  p->child_count = 0;
+ }
+ 
+ // Exit the current process.  Does not return.
+@@ -322,21 +347,24 @@ void exit(int status) {
    wakeup1(initproc);
    release(&initproc->lock);
  
@@ -100,7 +150,7 @@ index 1607145..2d6a0f7 100644
  
    // Give any children to init.
    reparent(p);
-@@ -356,7 +369,7 @@ void exit(int status) {
+@@ -356,7 +384,7 @@ void exit(int status) {
  
  // Wait for a child process to exit and return its pid.
  // Return -1 if this process has no children.
@@ -109,7 +159,7 @@ index 1607145..2d6a0f7 100644
    struct proc *np;
    int havekids, pid;
    struct proc *p = myproc();
-@@ -377,14 +390,17 @@ int wait(uint64 addr) {
+@@ -377,14 +405,19 @@ int wait(uint64 addr) {
          // because only the parent changes it, and we're the parent.
          acquire(&np->lock);
          havekids = 1;
@@ -124,10 +174,12 @@ index 1607145..2d6a0f7 100644
              return -1;
            }
 +          // 回收资源并归还进程槽，成功时返回子进程 PID。
++          // Adopting an orphan does not use one of init's fork slots.
++          if (!np->adopted) p->child_count--;
            freeproc(np);
            release(&np->lock);
            release(&p->lock);
-@@ -395,12 +411,14 @@ int wait(uint64 addr) {
+@@ -395,12 +428,14 @@ int wait(uint64 addr) {
      }
  
      // No point waiting if we don't have any children.
@@ -143,31 +195,83 @@ index 1607145..2d6a0f7 100644
      sleep(p, &p->lock);  // DOC: wait-sleep
    }
  }
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 9c16ea7..b1b08a4 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -82,6 +82,8 @@ struct trapframe {
+ 
+ enum procstate { UNUSED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
+ 
++#define SECCOMP_LOG_CAPACITY 32
++
+ // Per-process state
+ struct proc {
+   struct spinlock lock;
+@@ -93,6 +95,7 @@ struct proc {
+   int killed;                  // If non-zero, have been killed
+   int xstate;                  // Exit status to be returned to parent's wait
+   int pid;                     // Process ID
++  int adopted;                 // Child transferred to init on parent exit
+ 
+   // these are private to the process, so p->lock need not be held.
+   uint64 kstack;               // Virtual address of kernel stack
+@@ -103,4 +106,10 @@ struct proc {
+   struct file *ofile[NOFILE];  // Open files
+   struct inode *cwd;           // Current directory
+   char name[16];               // Process name (debugging)
++  uint64 seccomp_mask;
++  uint64 seccomp_log[SECCOMP_LOG_CAPACITY];
++  int seccomp_log_next;        // Next ring slot to write
++  int seccomp_log_count;
++  int child_count;             // Children created by fork and not yet reaped
++  uint64 max_children;
+ };
 diff --git a/kernel/syscall.c b/kernel/syscall.c
-index 4c97875..6ade3be 100644
+index 4c97875..c07e030 100644
 --- a/kernel/syscall.c
 +++ b/kernel/syscall.c
-@@ -89,6 +89,8 @@ extern uint64 sys_wait(void);
+@@ -89,6 +89,10 @@ extern uint64 sys_wait(void);
  extern uint64 sys_write(void);
  extern uint64 sys_uptime(void);
  extern uint64 sys_rename(void);
++extern uint64 sys_seccomp_ctl(void);
++extern uint64 sys_seccomp_getlog(void);
 +// sys_yield 是系统调用入口，实现在 sysproc.c 中。
 +extern uint64 sys_yield(void);
  
  static uint64 (*syscalls[])(void) = {
      [SYS_fork] sys_fork,   [SYS_exit] sys_exit,     [SYS_wait] sys_wait,     [SYS_pipe] sys_pipe,
-@@ -96,7 +98,8 @@ static uint64 (*syscalls[])(void) = {
+@@ -96,7 +100,9 @@ static uint64 (*syscalls[])(void) = {
      [SYS_chdir] sys_chdir, [SYS_dup] sys_dup,       [SYS_getpid] sys_getpid, [SYS_sbrk] sys_sbrk,
      [SYS_sleep] sys_sleep, [SYS_uptime] sys_uptime, [SYS_open] sys_open,     [SYS_write] sys_write,
      [SYS_mknod] sys_mknod, [SYS_unlink] sys_unlink, [SYS_link] sys_link,     [SYS_mkdir] sys_mkdir,
 -    [SYS_close] sys_close, [SYS_rename] sys_rename,
 +    // 用 SYS_yield 作为下标，将调用分发到 sys_yield。
 +    [SYS_close] sys_close, [SYS_rename] sys_rename, [SYS_yield] sys_yield,
++    [SYS_seccomp_ctl] sys_seccomp_ctl, [SYS_seccomp_getlog] sys_seccomp_getlog,
  };
  
  void syscall(void) {
+@@ -105,6 +111,16 @@ void syscall(void) {
+ 
+   num = p->trapframe->a7;
+   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
++    // The management calls remain available even with a zero mask.
++    if (num != SYS_seccomp_ctl && num != SYS_seccomp_getlog &&
++        (num >= 64 || (p->seccomp_mask & (1UL << num)) == 0)) {
++      p->seccomp_log[p->seccomp_log_next] = num;
++      p->seccomp_log_next = (p->seccomp_log_next + 1) % SECCOMP_LOG_CAPACITY;
++      if (p->seccomp_log_count < SECCOMP_LOG_CAPACITY)
++        p->seccomp_log_count++;
++      p->trapframe->a0 = -1;
++      return;
++    }
+     p->trapframe->a0 = syscalls[num]();
+   } else {
+     printf("%d %s: unknown sys call %d\n", p->pid, p->name, num);
 diff --git a/kernel/sysproc.c b/kernel/sysproc.c
-index a69071e..781eeb5 100644
+index a69071e..120afa8 100644
 --- a/kernel/sysproc.c
 +++ b/kernel/sysproc.c
 @@ -7,6 +7,9 @@
@@ -180,8 +284,55 @@ index a69071e..781eeb5 100644
  uint64 sys_exit(void) {
    int n;
    if (argint(0, &n) < 0) return -1;
-@@ -20,8 +23,10 @@ uint64 sys_fork(void) { return fork(); }
+@@ -18,10 +21,57 @@ uint64 sys_getpid(void) { return myproc()->pid; }
  
+ uint64 sys_fork(void) { return fork(); }
+ 
++uint64 sys_seccomp_ctl(void) {
++  int op;
++  uint64 arg;
++  struct proc *p = myproc();
++
++  argint(0, &op);
++  argaddr(1, &arg);
++  switch (op) {
++    case 0:
++      p->seccomp_mask = arg;
++      return 0;
++    case 1:
++      p->max_children = arg;
++      return 0;
++    default:
++      return -1;
++  }
++}
++
++uint64 sys_seccomp_getlog(void) {
++  uint64 buf, len_addr;
++  int len;
++  uint64 log[SECCOMP_LOG_CAPACITY];
++  struct proc *p = myproc();
++
++  argaddr(0, &buf);
++  argaddr(1, &len_addr);
++  if (len_addr == 0 ||
++      copyin(p->pagetable, (char *)&len, len_addr, sizeof(len)) < 0 || len < 0)
++    return -1;
++  if (len > p->seccomp_log_count)
++    len = p->seccomp_log_count;
++
++  // The next write slot and entry count locate the oldest retained record.
++  int oldest = (p->seccomp_log_next + SECCOMP_LOG_CAPACITY - p->seccomp_log_count) %
++               SECCOMP_LOG_CAPACITY;
++  for (int i = 0; i < len; i++)
++    log[i] = p->seccomp_log[(oldest + i) % SECCOMP_LOG_CAPACITY];
++
++  if (len > 0 &&
++      (buf == 0 || copyout(p->pagetable, buf, (char *)log, len * sizeof(log[0])) < 0))
++    return -1;
++  return copyout(p->pagetable, len_addr, (char *)&len, sizeof(len));
++}
++
  uint64 sys_wait(void) {
    uint64 p;
 -  if (argaddr(0, &p) < 0) return -1;
@@ -193,7 +344,7 @@ index a69071e..781eeb5 100644
  }
  
  uint64 sys_sbrk(void) {
-@@ -81,3 +86,42 @@ uint64 sys_rename(void) {
+@@ -81,3 +131,42 @@ uint64 sys_rename(void) {
    p->name[len] = '\0';
    return 0;
  }

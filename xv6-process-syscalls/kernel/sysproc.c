@@ -21,6 +21,51 @@ uint64 sys_getpid(void) { return myproc()->pid; }
 
 uint64 sys_fork(void) { return fork(); }
 
+uint64 sys_seccomp_ctl(void) {
+  int op;
+  uint64 arg;
+  struct proc *p = myproc();
+
+  argint(0, &op);
+  argaddr(1, &arg);
+  switch (op) {
+    case 0:
+      p->seccomp_mask = arg;
+      return 0;
+    case 1:
+      p->max_children = arg;
+      return 0;
+    default:
+      return -1;
+  }
+}
+
+uint64 sys_seccomp_getlog(void) {
+  uint64 buf, len_addr;
+  int len;
+  uint64 log[SECCOMP_LOG_CAPACITY];
+  struct proc *p = myproc();
+
+  argaddr(0, &buf);
+  argaddr(1, &len_addr);
+  if (len_addr == 0 ||
+      copyin(p->pagetable, (char *)&len, len_addr, sizeof(len)) < 0 || len < 0)
+    return -1;
+  if (len > p->seccomp_log_count)
+    len = p->seccomp_log_count;
+
+  // The next write slot and entry count locate the oldest retained record.
+  int oldest = (p->seccomp_log_next + SECCOMP_LOG_CAPACITY - p->seccomp_log_count) %
+               SECCOMP_LOG_CAPACITY;
+  for (int i = 0; i < len; i++)
+    log[i] = p->seccomp_log[(oldest + i) % SECCOMP_LOG_CAPACITY];
+
+  if (len > 0 &&
+      (buf == 0 || copyout(p->pagetable, buf, (char *)log, len * sizeof(log[0])) < 0))
+    return -1;
+  return copyout(p->pagetable, len_addr, (char *)&len, sizeof(len));
+}
+
 uint64 sys_wait(void) {
   uint64 p;
   int flags;

@@ -102,6 +102,12 @@ static struct proc *allocproc(void) {
 
 found:
   p->pid = allocpid();
+  p->adopted = 0;
+  p->seccomp_mask = ~0UL;
+  p->seccomp_log_next = 0;
+  p->seccomp_log_count = 0;
+  p->child_count = 0;
+  p->max_children = NPROC;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -236,6 +242,10 @@ int fork(void) {
   struct proc *np;
   struct proc *p = myproc();
 
+  if ((uint64)p->child_count >= p->max_children) {
+    return -1;
+  }
+
   // Allocate process.
   if ((np = allocproc()) == 0) {
     return -1;
@@ -250,6 +260,8 @@ int fork(void) {
   np->sz = p->sz;
 
   np->parent = p;
+  np->seccomp_mask = p->seccomp_mask;
+  np->max_children = p->max_children;
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -266,6 +278,7 @@ int fork(void) {
 
   pid = np->pid;
 
+  p->child_count++;
   np->state = RUNNABLE;
 
   release(&np->lock);
@@ -291,6 +304,7 @@ void reparent(struct proc *p) {
       // 先输出子进程信息，再把它交给 init。
       exit_info("proc %d exit, child %d, pid %d, name %s, state %s\n",
                 p->pid, child_num++, pp->pid, pp->name, procstate_names[pp->state]);
+      pp->adopted = 1;
       pp->parent = initproc;
       // we should wake up init here, but that would require
       // initproc->lock, which would be a deadlock, since we hold
@@ -299,6 +313,7 @@ void reparent(struct proc *p) {
       release(&pp->lock);
     }
   }
+  p->child_count = 0;
 }
 
 // Exit the current process.  Does not return.
@@ -401,6 +416,8 @@ int wait(uint64 addr, int flags) {
             return -1;
           }
           // 回收资源并归还进程槽，成功时返回子进程 PID。
+          // Adopting an orphan does not use one of init's fork slots.
+          if (!np->adopted) p->child_count--;
           freeproc(np);
           release(&np->lock);
           release(&p->lock);
