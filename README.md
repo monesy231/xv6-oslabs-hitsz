@@ -38,20 +38,31 @@ make qemu
 
 ## AI 访问负载附加题
 
-附加题用 xv6 用户程序模拟模型分片、embedding 和 KV cache 的文件访问。手工运行基线时使用新建的 `fs.img`，因为必做测试后的镜像可能没有足够的空闲 inode。若要重建，在退出 QEMU 并保存镜像内需要保留的数据后，执行 `make clean && make qemu`。
+附加题用 xv6 用户程序模拟模型分片、embedding 和 KV cache 的文件访问，已在学生侧启用并完成全部三项模块（入口开关见 [`user/ai_student.c`](user/ai_student.c)）：
 
-在 xv6 shell 中运行以下命令。
+| 模块 | 实现 | 代码 |
+| --- | --- | --- |
+| 模型与 embedding 加载 | 为每个 worker 分配 74 槽位私有缓存，首次加载读取完整分片并逐字节校验，命中直接复用，退出时释放。 | [`user/ai_student_model.c`](user/ai_student_model.c) |
+| KV 持久化与恢复 | 每个 worker 维护单个顺序文件（`kvs0`、`kvs1`、`kvs2`），按请求序号顺序写入并只读恢复，循环处理短读/短写并拒绝负数、越界、跳号与重复请求，清理时关闭并删除临时文件。 | [`user/ai_student_kv.c`](user/ai_student_kv.c) |
+| 异步预取 | 为每个 worker 启动辅助子进程，经请求/回复管道异步预读下一条 KV 记录，以单条窗口状态机（`EMPTY → PENDING → READY → EMPTY`）与当前 decode 重叠执行并安全回收子进程。 | [`user/ai_student_prefetch.c`](user/ai_student_prefetch.c) |
+
+手工运行前请使用新建的 `fs.img`，因为必做测试后的镜像可能没有足够的空闲 inode。若要重建，在退出 QEMU 并保存镜像内需要保留的数据后，执行 `make clean && make qemu`。
+
+在 xv6 shell 中运行以下命令：
 
 ```text
 modelprep
+aimodeltest
+aikvtest
 aiinfer baseline -w 3 -r 24
+aiinfer student -w 3 -r 24
+aiinfer compare -w 3 -r 24
+aiinfer prefetch -w 3 -r 24
 ```
 
-宿主机上的 `make grade-ai` 会清理旧镜像并运行[附加题评分](grade-ai)。
-
-仓库提供基线实现和测试框架。学生侧的[模型与 embedding 加载](user/ai_student_model.c)、[KV 持久化与恢复](user/ai_student_kv.c)和[异步预取](user/ai_student_prefetch.c)仍有待实现。
+宿主机上的 `make grade-ai` 会清理旧镜像并运行[附加题评分](grade-ai)；三轮多 worker 性能测量可运行 `python3 tools/grade_ai.py --runs 3 --bonus`。
 
 ## 报告与来源
 
-- 锁粒度、加锁顺序和测试记录见[实验报告](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/xv6-multicore-locking/docs/report.md)，归档中也提供[实验补丁](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/xv6-multicore-locking/docs/submission.patch)。
+- 锁粒度、加锁顺序和测试记录见[实验报告](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/xv6-multicore-locking/docs/report.md)，AI 附加题实现与性能测量见[附加题报告](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/xv6-multicore-locking/docs/ai-inference-extra.md)，归档中也提供包含基础题与附加题的[实验补丁](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/xv6-multicore-locking/docs/submission.patch)。
 - 课程框架来自 [HITSZ xv6 实验仓库](https://gitee.com/ftutorials/xv6-oslabs-hitsz)。上游项目介绍和使用条款见[原始 README](README)与[许可证](LICENSE)。
