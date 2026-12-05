@@ -1,76 +1,175 @@
 #include "kernel/types.h"
+#include "kernel/fcntl.h"
 #include "user/user.h"
 
 #include "ai_student_impl.h"
 
+enum {
+  KV_PHASE_SLOT = 4,
+  KV_FD_SLOT,
+  KV_NEXT_SLOT,
+};
+
+enum kv_phase {
+  KV_UNINITIALIZED,
+  KV_IDLE,
+  KV_WRITING,
+  KV_WRITTEN,
+  KV_READING,
+  KV_FAILED,
+};
+
+static int
+kv_request_ready(struct ai_session *session, enum kv_phase phase, int request)
+{
+  return session->state[KV_PHASE_SLOT] == phase &&
+         session->state[KV_FD_SLOT] >= 0 &&
+         request >= 0 && request < session->requests &&
+         request == session->state[KV_NEXT_SLOT];
+}
+
 int
 ai_student_kv_begin(struct ai_session *session)
 {
-  // TODO(LAB3-AI，附加题二)：初始化当前 worker 的 KV 持久化状态。
-  // 可采用每请求文件，也可采用每 worker 顺序流，但不得保留内存副本绕过恢复。
-  (void)session;
-  return -1;
+  if(session->state[KV_PHASE_SLOT] != KV_UNINITIALIZED ||
+     session->worker < 0 || session->worker >= AI_MAX_WORKERS ||
+     session->requests < 1 || session->requests > AI_MAX_REQUESTS)
+    return -1;
+
+  session->state[KV_PHASE_SLOT] = KV_IDLE;
+  session->state[KV_FD_SLOT] = -1;
+  session->state[KV_NEXT_SLOT] = 0;
+  return 0;
 }
 
 int
 ai_student_kv_begin_write(struct ai_session *session)
 {
-  // TODO(LAB3-AI，附加题二)：开始 KV 写入阶段并准备所需文件。
-  (void)session;
-  return -1;
+  char name[AI_STREAM_NAME_LEN];
+  int fd;
+
+  if(session->state[KV_PHASE_SLOT] != KV_IDLE)
+    return -1;
+
+  ai_student_kv_name(name, session->worker);
+  fd = open(name, O_CREATE | O_TRUNC | O_WRONLY);
+  if(fd < 0) {
+    // open may create the temporary file before failing to allocate an fd.
+    session->state[KV_PHASE_SLOT] = KV_FAILED;
+    return -1;
+  }
+  session->state[KV_FD_SLOT] = fd;
+  session->state[KV_PHASE_SLOT] = KV_WRITING;
+  return 0;
 }
 
 int
 ai_student_kv_store(struct ai_session *session, int request,
                     struct kv_entry *kv, struct ai_io *io)
 {
-  // TODO(LAB3-AI，附加题二)：把当前请求的完整 KV cache 写入 xv6 文件系统。
-  // request 必须是 [0, session->requests) 内预期的下一条；非法序号返回 -1，
-  // 且不得改变文件位置、下一请求序号、KV 内容或 I/O 统计，后续合法调用仍须可用。
-  // 必须循环处理短写；只有 AI_KV_FILE_BYTES 字节全部成功后才更新统计。
-  // aiinfer 随后会立即释放原页面，因此不能依赖 kv 指针中的残留数据。
-  (void)session;
-  (void)request;
-  (void)kv;
-  (void)io;
-  return -1;
+  const char *bytes = (const char *)kv;
+  int remaining = AI_KV_FILE_BYTES;
+  int n;
+
+  if(!kv || !io || !kv_request_ready(session, KV_WRITING, request))
+    return -1;
+
+  while(remaining > 0) {
+    n = write(session->state[KV_FD_SLOT], bytes, remaining);
+    if(n <= 0) {
+      // The file offset may have advanced, so this stream cannot be retried.
+      session->state[KV_PHASE_SLOT] = KV_FAILED;
+      return -1;
+    }
+    bytes += n;
+    remaining -= n;
+  }
+  io->kv_write_bytes += AI_KV_FILE_BYTES;
+  session->state[KV_NEXT_SLOT]++;
+  return 0;
 }
 
 int
 ai_student_kv_end_write(struct ai_session *session)
 {
-  // TODO(LAB3-AI，附加题二)：结束写阶段，确保文件状态完整并关闭写描述符。
-  (void)session;
-  return -1;
+  int fd;
+
+  if(session->state[KV_PHASE_SLOT] != KV_WRITING ||
+     session->state[KV_NEXT_SLOT] != session->requests)
+    return -1;
+
+  fd = session->state[KV_FD_SLOT];
+  session->state[KV_FD_SLOT] = -1;
+  if(close(fd) < 0) {
+    session->state[KV_PHASE_SLOT] = KV_FAILED;
+    return -1;
+  }
+  session->state[KV_PHASE_SLOT] = KV_WRITTEN;
+  return 0;
 }
 
 int
 ai_student_kv_begin_read(struct ai_session *session)
 {
-  // TODO(LAB3-AI，附加题二)：重新打开持久化文件，从文件起点开始恢复。
-  (void)session;
-  return -1;
+  char name[AI_STREAM_NAME_LEN];
+  int fd;
+
+  if(session->state[KV_PHASE_SLOT] != KV_WRITTEN)
+    return -1;
+
+  // In prefetch mode the helper opens its own read descriptor.
+  if(!session->state[0]) {
+    ai_student_kv_name(name, session->worker);
+    fd = open(name, O_RDONLY);
+    if(fd < 0)
+      return -1;
+    session->state[KV_FD_SLOT] = fd;
+  }
+  session->state[KV_NEXT_SLOT] = 0;
+  session->state[KV_PHASE_SLOT] = KV_READING;
+  return 0;
 }
 
 int
 ai_student_kv_restore(struct ai_session *session, int request,
                       struct kv_entry *kv, struct ai_io *io)
 {
-  // TODO(LAB3-AI，附加题二)：精确恢复当前请求的完整 KV cache。
-  // request 必须是 [0, session->requests) 内预期的下一条；非法序号返回 -1，
-  // 且不得改变文件位置、下一请求序号、目标 KV 内容或 I/O 统计，后续合法调用仍须可用。
-  // 目标页已被覆盖，必须循环处理短读；全部成功后再更新读取字节数。
-  // 单项验证：先运行 modelprep，再运行 aikvtest。
-  (void)session;
-  (void)request;
-  (void)kv;
-  (void)io;
-  return -1;
+  char *bytes = (char *)kv;
+  int remaining = AI_KV_FILE_BYTES;
+  int n;
+
+  if(!kv || !io || !kv_request_ready(session, KV_READING, request))
+    return -1;
+
+  while(remaining > 0) {
+    n = read(session->state[KV_FD_SLOT], bytes, remaining);
+    if(n <= 0) {
+      session->state[KV_PHASE_SLOT] = KV_FAILED;
+      return -1;
+    }
+    bytes += n;
+    remaining -= n;
+  }
+  io->kv_read_bytes += AI_KV_FILE_BYTES;
+  session->state[KV_NEXT_SLOT]++;
+  return 0;
 }
 
 void
 ai_student_kv_end(struct ai_session *session)
 {
-  // TODO(LAB3-AI，附加题二)：关闭 KV 文件并删除当前 worker 的临时持久化文件。
-  (void)session;
+  char name[AI_STREAM_NAME_LEN];
+  enum kv_phase phase = session->state[KV_PHASE_SLOT];
+
+  if(phase == KV_UNINITIALIZED)
+    return;
+  if(session->state[KV_FD_SLOT] >= 0)
+    close(session->state[KV_FD_SLOT]);
+  if(phase != KV_IDLE) {
+    ai_student_kv_name(name, session->worker);
+    unlink(name);
+  }
+  session->state[KV_PHASE_SLOT] = KV_UNINITIALIZED;
+  session->state[KV_FD_SLOT] = -1;
+  session->state[KV_NEXT_SLOT] = 0;
 }
