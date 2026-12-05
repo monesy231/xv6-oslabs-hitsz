@@ -45,6 +45,7 @@ extern int errno;
 #define DRIVER_VERSION  "0.1.0"
 
 #define CONFIG_DISK_SZ  (4 * 1024 * 1024)
+#define MODEL_DISK_SZ   (80 * 1024 * 1024)
 #define CONFIG_BLOCK_SZ (512)
 /******************************************************************************
 * SECTION: Macro Functions 
@@ -144,13 +145,15 @@ int ddriver_open(char *path) {
         close(fd);
         return -error;
     }
-    if (!S_ISREG(st.st_mode) || (st.st_size && st.st_size != CONFIG_DISK_SZ)) {
+    if (!S_ISREG(st.st_mode) ||
+        (st.st_size && st.st_size != CONFIG_DISK_SZ && st.st_size != MODEL_DISK_SZ)) {
         close(fd);
         return -EINVAL;
     }
     if (!st.st_size) {
         int error = posix_fallocate(fd, 0, CONFIG_DISK_SZ);
         if (error) { close(fd); return -error; }
+        st.st_size = CONFIG_DISK_SZ;
     }
     int log_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
     if (log_fd < 0) {
@@ -165,6 +168,7 @@ int ddriver_open(char *path) {
         close(fd);
         return -error;
     }
+    disk.layout_size = st.st_size;
     return fd;
 }
 /**
@@ -279,7 +283,7 @@ int ddriver_ioctl(int fd, unsigned long cmd, void *arg){
     case IOC_REQ_DEVICE_RESET:                        /* Reset Device */
         lseek(fd, 0, SEEK_SET);
         char buf[4096] = {'\0'};
-        for (size_t i = 0; i < CONFIG_DISK_SZ; i += 4096)
+        for (int i = 0; i < disk.layout_size; i += sizeof(buf))
         {
             write(fd, buf, 4096);
         }
