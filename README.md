@@ -10,7 +10,7 @@
 | 二 · 进程系统调用与调度 | `exit`、`wait`、`yield`、`seccomp` 沙箱附加题 | [运行指南](xv6-process-syscalls/README.md) | [设计笔记](xv6-process-syscalls/docs/design-notes.md) · [附加题说明](xv6-process-syscalls/docs/sandbox-extra.md) · [源码补丁](xv6-process-syscalls/docs/submission.patch) |
 | 三 · 多核锁与磁盘缓冲 | 按 CPU 分配物理页、按桶管理缓冲区、AI 推理附加题 | [运行指南](xv6-multicore-locking/README.md) | [实验报告](xv6-multicore-locking/docs/report.md) · [附加题报告](xv6-multicore-locking/docs/ai-inference-extra.md) · [源码补丁](xv6-multicore-locking/docs/submission.patch) |
 | 四 · RISC-V 进程内核页表 | Sv39 页表打印、进程专属内核页表、用户地址读取 | [运行指南](riscv-kernel-page-tables/README.md) | [实验报告](riscv-kernel-page-tables/docs/report.md) · [源码补丁](riscv-kernel-page-tables/docs/submission.patch) |
-| 五 · FUSE 用户态文件系统 | 虚拟磁盘目录项、目录与空文件、元数据持久化 | [构建与挂载指南](fuse-filesystem/README.md) | [磁盘布局](fuse-filesystem/fs/newfs/include/fs.layout) · [测试脚本](fuse-filesystem/fs/newfs/tests/test.sh) |
+| 五 · FUSE 用户态文件系统 | 虚拟磁盘目录项、文件读写与链接持久化、CheckpointFS、VectorFS、MNIST 训练 | [构建与挂载指南](fuse-filesystem/README.md) | [附加题报告](fuse-filesystem/docs/bonus-report.md) · [磁盘布局](fuse-filesystem/fs/newfs/include/fs.layout) · [测试脚本](fuse-filesystem/fs/newfs/tests/test.sh) |
 
 ## 获取源码
 
@@ -31,7 +31,7 @@ cd xv6-oslabs-hitsz
 
 ### 实验五
 
-进入 `fuse-filesystem/`，在 Linux 上使用 C 编译器、CMake 和 FUSE 2 开发库构建 `demo` 与 `newfs`。实际挂载需要可访问的 `/dev/fuse` 和 `fusermount`。[实验五指南](fuse-filesystem/README.md)
+进入 `fuse-filesystem/`，在 Linux 上使用 C 编译器、CMake 和 FUSE 2 开发库构建 `demo` 与 `newfs`（包含扩展文件读写、链接、CheckpointFS、VectorFS 与 80 MiB 模型训练支持）。实际挂载需要可访问的 `/dev/fuse` 和 `fusermount`。[实验五指南](fuse-filesystem/README.md)
 
 ## 上游代码
 
