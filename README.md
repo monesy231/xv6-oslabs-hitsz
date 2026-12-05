@@ -12,7 +12,7 @@
 | 二 | 进程系统调用与调度 | [`syscall`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/syscall) · `exit`、`wait`、`yield`、`seccomp` 沙箱附加题 |
 | 三 | 多核锁与磁盘缓冲 | [`lock`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/lock) · 按 CPU 分配物理页、按桶管理磁盘缓冲、AI 推理附加题 |
 | 四 | RISC-V 进程内核页表 | [`pgtbl`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/pgtbl) · 页表打印、独立内核页表与用户数据读取 |
-| 五 | FUSE 用户态文件系统 | [`kernel-and-filesystem/fuse-filesystem`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/kernel-and-filesystem/fuse-filesystem) · 挂载、目录和空文件、元数据持久化 |
+| 五 | FUSE 用户态文件系统 | [`kernel-and-filesystem/fuse-filesystem`](https://github.com/monesy231/xv6-oslabs-hitsz/tree/kernel-and-filesystem/fuse-filesystem) · 文件读写与链接持久化、CheckpointFS、VectorFS、MNIST 训练（[附加题报告](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/fuse-filesystem/docs/bonus-report.md)） |
 
 前四项实验各自使用对应分支的 xv6 源码和配置。实验五在支持 FUSE 的 Linux 宿主机上运行，环境和构建命令见 [FUSE 实验说明](https://github.com/monesy231/xv6-oslabs-hitsz/blob/kernel-and-filesystem/fuse-filesystem/README.md)。
 
